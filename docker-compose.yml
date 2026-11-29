@@ -3,17 +3,31 @@ services:
     build: .
     env_file:
       - .env
+    entrypoint: ["/entrypoint-consul.sh"]
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
-      MONGODB_URI: "${MONGODB_URI:?Set MONGODB_URI in .env to the external MongoDB connection string}"
-      MONGODB_DB: "${MONGODB_DB:-persistence_db}"
-      MONGODB_COLLECTION: "${MONGODB_COLLECTION:-documents}"
-      MAX_PAYLOAD_SIZE_BYTES: "${MAX_PAYLOAD_SIZE_BYTES:-14680064}"
+      - MONGODB_URI=${MONGODB_URI:?Set MONGODB_URI in .env to the external MongoDB connection string}
+      - MONGODB_DB=${MONGODB_DB:-persistence_db}
+      - MONGODB_COLLECTION=${MONGODB_COLLECTION:-documents}
+      - MAX_PAYLOAD_SIZE_BYTES=${MAX_PAYLOAD_SIZE_BYTES:-14680064}
+      - CONSUL_HTTP_ADDR=${CONSUL_HTTP_ADDR:-consul:8500}
+      - CONSUL_HTTP_TOKEN=${CONSUL_HTTP_TOKEN:-}
+      - SERVICE_NAME=${SERVICE_NAME:-persistence}
+      - SERVICE_PORT=${SERVICE_PORT:-8000}
+      - SERVICE_HEALTH_PATH=${SERVICE_HEALTH_PATH:-/health/ready}
+      - SERVICE_ID=${SERVICE_ID:-}
+      - HEALTH_INTERVAL=${HEALTH_INTERVAL:-10s}
+      - HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-2s}
+      - DEREGISTER_CRITICAL_AFTER=${DEREGISTER_CRITICAL_AFTER:-30s}
+      - TRAEFIK_TAGS_JSON=${TRAEFIK_TAGS_JSON:-}
     expose:
       - "8000"
     stop_signal: SIGTERM
     stop_grace_period: 10s
     networks:
       - pdf-extractortext_pdf-network
+    volumes:
+      - ./entrypoint-consul.sh:/entrypoint-consul.sh:ro
     healthcheck:
       test:
         - CMD
