@@ -230,7 +230,9 @@ register_service() {
   max_attempts=3
   while [ $attempt -le $max_attempts ]; do
     echo "[Consul] Intento ${attempt}/${max_attempts} de registro..."
-    # Ejecutar curl y capturar código de salida real (sin || true que lo oculte)
+    # Ejecutar curl y capturar código de salida real sin que set -e aborté
+    # ante un fallo de curl (necesitamos el código para decidir reintento).
+    set +e
     if [ -n "${CONSUL_HTTP_TOKEN:-}" ]; then
       response=$(curl --connect-timeout "${CONNECT_TIMEOUT}" --max-time "${MAX_TIMEOUT}" \
         -sf -X PUT -H "Content-Type: application/json" \
@@ -244,6 +246,7 @@ register_service() {
         "${CONSUL_BASE}/v1/agent/service/register" 2>&1)
     fi
     curl_code=$?
+    set -e
 
     if [ $curl_code -eq 0 ]; then
       echo "[Consul] Registro exitoso para '${SERVICE_ID}'."
@@ -264,6 +267,7 @@ register_service() {
 deregister_service() {
   echo "[Consul] Desregistrando servicio '${SERVICE_ID}'..."
   # Timeout y código de salida reales, sin ocultar errores con || true.
+  set +e
   if [ -n "${CONSUL_HTTP_TOKEN:-}" ]; then
     response=$(curl --connect-timeout "${CONNECT_TIMEOUT}" --max-time "${MAX_TIMEOUT}" \
       -sf -X PUT \
@@ -275,6 +279,7 @@ deregister_service() {
       "${CONSUL_BASE}/v1/agent/service/deregister/${SERVICE_ID}" 2>&1)
   fi
   curl_code=$?
+  set -e
 
   if [ $curl_code -eq 0 ]; then
     echo "[Consul] Desregistro completado para '${SERVICE_ID}'."
@@ -320,9 +325,10 @@ handle_shutdown() {
     # Capturar el código de salida del hijo ahora que ha terminado.
     # Si el hijo era zombie (terminó antes de la señal), wait retorna inmediatamente.
     # Si el hijo fue terminado por SIGTERM/SIGKILL, wait captura su código de salida.
+    # set -e está activo: wait puede devolver distinto de cero (ej. 143 por señal)
+    # y no debe abortar el script antes del desregistro de Consul.
     if [ -n "${APP_PID}" ]; then
-      wait "${APP_PID}" 2>/dev/null
-      APP_EXIT_CODE=$?
+      wait "${APP_PID}" 2>/dev/null || APP_EXIT_CODE=$?
     fi
   fi
 
@@ -358,44 +364,46 @@ handle_shutdown() {
 
 trap handle_shutdown TERM INT
 
-# --- Ejecución principal ---
-wait_for_consul || true
+# --- Ejecución principal (saltada en modo test mediante ENTRYPOINT_RUN=0) ---
+if [ "${ENTRYPOINT_RUN:-1}" = "1" ]; then
+  wait_for_consul || true
 
-ip=$(get_container_ip)
+  ip=$(get_container_ip)
 
-# Validar la dirección IP antes de registrar. Si no es confiable, omitir registro
-# y continuar con el arranque de la aplicación (Consul no debe impedir el arranque).
-if [ -n "${ip}" ] && is_valid_ip "${ip}"; then
-  register_service "${ip}" || true
-else
-  if [ -z "${ip}" ]; then
-    echo "[Consul] ADVERTENCIA: no se pudo determinar una dirección IP del contenedor. La aplicación iniciará sin registrarse en Consul." >&2
+  # Validar la dirección IP antes de registrar. Si no es confiable, omitir registro
+  # y continuar con el arranque de la aplicación (Consul no debe impedir el arranque).
+  if [ -n "${ip}" ] && is_valid_ip "${ip}"; then
+    register_service "${ip}" || true
   else
-    echo "[Consul] ADVERTENCIA: dirección IP '${ip}' no es válida o es localhost. La aplicación iniciará sin registrarse en Consul." >&2
+    if [ -z "${ip}" ]; then
+      echo "[Consul] ADVERTENCIA: no se pudo determinar una dirección IP del contenedor. La aplicación iniciará sin registrarse en Consul." >&2
+    else
+      echo "[Consul] ADVERTENCIA: dirección IP '${ip}' no es válida o es localhost. La aplicación iniciará sin registrarse en Consul." >&2
+    fi
   fi
+
+  # Ejecutar la aplicación como proceso hijo y esperar su finalización.
+  # Usar "exec" NO es posible aquí porque necesitamos que el shell siga vivo
+  # para manejar señales y hacer el desregistro. En su lugar, ejecutamos como
+  # proceso hijo y esperamos.
+  "$@" &
+  APP_PID=$!
+  WAITING_FOR_APP=1
+
+  # Esperar a que la aplicación termine.
+  # set -e está activo: wait puede devolver distinto de cero si la aplicación
+  # falla. Usar "|| APP_EXIT_CODE=$?" evita que set -e termine el shell antes
+  # de capturar el código de salida.
+  APP_EXIT_CODE=0
+  wait "${APP_PID}" || APP_EXIT_CODE=$?
+  WAITING_FOR_APP=0
+
+  # La aplicación ha terminado. Desregistrar de Consul solo si se registró exitosamente.
+  if [ "${SERVICE_REGISTERED}" -eq 1 ]; then
+    deregister_service || true
+  fi
+
+  # Salir con el código de salida de la aplicación para preservar el código de
+  # salida original.
+  exit "${APP_EXIT_CODE}"
 fi
-
-# Ejecutar la aplicación como proceso hijo y esperar su finalización.
-# Usar "exec" NO es posible aquí porque necesitamos que el shell siga vivo
-# para manejar señales y hacer el desregistro. En su lugar, ejecutamos como
-# proceso hijo y esperamos.
-"$@" &
-APP_PID=$!
-WAITING_FOR_APP=1
-
-# Esperar a que la aplicación termine.
-# set -e está activo: wait puede devolver distinto de cero si la aplicación
-# falla. Usar "|| APP_EXIT_CODE=$?" evita que set -e termine el shell antes
-# de capturar el código de salida.
-APP_EXIT_CODE=0
-wait "${APP_PID}" || APP_EXIT_CODE=$?
-WAITING_FOR_APP=0
-
-# La aplicación ha terminado. Desregistrar de Consul solo si se registró exitosamente.
-if [ "${SERVICE_REGISTERED}" -eq 1 ]; then
-  deregister_service || true
-fi
-
-# Salir con el código de salida de la aplicación para preservar el código de
-# salida original.
-exit "${APP_EXIT_CODE}"

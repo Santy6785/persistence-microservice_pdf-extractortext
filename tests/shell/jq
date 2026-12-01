@@ -1,0 +1,16 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# fake-jq.sh - Doble de prueba para jq usado por entrypoint-consul.sh.
+#
+# Simula jq para los tests de unidad. Retorna 0 (éxito) en todas las
+# invocaciones y, cuando se usa -n, genera un objeto JSON vacío.
+# ---------------------------------------------------------------------------
+
+# Si se usa -n, generar JSON vacío válido
+if [ "$1" = "-n" ]; then
+  echo "{}"
+  exit 0
+fi
+
+# Para cualquier otra invocación (incluyendo -e para validación), retornar 0
+exit 0

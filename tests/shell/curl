@@ -1,0 +1,4 @@
+#!/bin/sh
+# Wrapper para que el entrypoint invoque fake-curl.sh cuando ejecuta "curl".
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec bash "${DIR}/fake-curl.sh" "$@"
