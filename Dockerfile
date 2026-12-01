@@ -8,6 +8,7 @@ FROM python:3.13-slim AS runtime
 WORKDIR /app
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
+    apt-get install -y --no-install-recommends curl jq && \
     rm -rf /var/lib/apt/lists/*
 RUN groupadd -g 10001 appuser && \
     useradd -u 10001 -g appuser -s /bin/bash -m appuser

@@ -15,6 +15,13 @@ from httpx import ASGITransport, AsyncClient
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
+# Valor placeholder de MONGODB_URI para permitir la importación de app.main,
+# que lee la variable de forma eager al crear la app (app.main:131). El fixture
+# mongo_env la sobreescribe con la URI del contenedor testcontainers y limpia el
+# cache de get_settings() antes de cada test, por lo que este valor nunca se usa
+# en los tests de integración reales.
+os.environ.setdefault("MONGODB_URI", "mongodb://localhost:27017/persistence_db")
+
 import app.api.dependencies as dependencies_module
 from app.config import get_settings
 from app.domain.exceptions import PersistenceInfrastructureError
